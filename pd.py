@@ -43,7 +43,7 @@ class Decoder(srd.Decoder):
     )
 
     options = (
-        {'id': 'dshot_rate', 'desc': 'DShot Rate', 'default': '150','values': ('150', '300','600','1200')},
+        {'id': 'dshot_rate', 'desc': 'DShot Rate', 'default': '600','values': ('150', '300','600','1200')},
         { 'id': 'bidir', 'desc': 'Bidirectional DShot','default': 'False', 'values': ('True', 'False')},
         { 'id': 'log', 'desc': 'Write log file','default': 'no', 'values': ('yes', 'no')},
     )
@@ -53,12 +53,12 @@ class Decoder(srd.Decoder):
         ('throttle', 'Throttle'),
         ('checksum', 'CRC'),
         ('errors', 'Errors'),
-
+        ('telem', 'Telemetry bit'),
     )
     annotation_rows = (
         ('bits', 'Bits', (0,)),
-        ('dshot_data', 'DShot Data', (1,2,3)),
-        ('dshot_errors', 'Dshot Errors', (4,)),
+        ('dshot_data', 'Data', (1, 2, 3, 5)),
+        ('dshot_errors', 'Errors', (4,)),
     )
 
     dshot_period_lookup = {'150': 6.67e-6, '300': 3.33e-6,'600':1.67e-6,'1200':0.83e-6}
@@ -121,20 +121,28 @@ class Decoder(srd.Decoder):
             else:
                 crc_ok = False
 
-            # TODO: Align this correctly
+            # Bit boundaries: 0..10 = throttle/cmd value, 11 = telemetry, 12..15 = CRC
+            telem_startsample = results[11][0]
             crc_startsample = results[12][0]
-            
-            # Split annotation based on value type
+
+            # Split annotation based on value type (spans bits 0..10 only).
+            # Trailing 'd' on the value marks it as decimal.
             if dshot_value < 48:
                 # Command
-                self.put(results[0][0], crc_startsample, self.out_ann,
-                        [1, ['%04d' % dshot_value]])
+                self.put(results[0][0], telem_startsample, self.out_ann,
+                        [1, ['%04dd' % dshot_value]])
             else:
                 # Throttle
-                 self.put(results[0][0], crc_startsample, self.out_ann,
-                        [2, ['%04d' % dshot_value]])
+                self.put(results[0][0], telem_startsample, self.out_ann,
+                        [2, ['%04dd' % dshot_value]])
 
-            self.put(crc_startsample, results[15][1], self.out_ann, [3, ['Calc CRC: '+('%04d' % calculated_crc)+' TXed CRC:'+('%04d' % received_crc)]])
+            # Telemetry bit (bit 11). Always annotated so the field is
+            # never blank in PulseView; not an error so kept off the
+            # errors row.
+            self.put(telem_startsample, crc_startsample, self.out_ann,
+                    [5, ['Telem=%d' % telem_request, 'T=%d' % telem_request]])
+
+            self.put(crc_startsample, results[15][1], self.out_ann, [3, ['Calc CRC: {:04b} TX\'d CRC: {:04b}'.format(calculated_crc, received_crc)]])
             if not crc_ok:
                 self.put(crc_startsample, results[15][1], self.out_ann,
                      [4, ['CRC INVALID']])
